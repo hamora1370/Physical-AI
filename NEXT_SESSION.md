@@ -1,17 +1,22 @@
 # Next session — SCARA-01
 
-**Updated:** 2026-11-28  
+**Updated:** 2026-11-30  
 **Quarter:** Y1 / Q1 (ends 2027-01-24)  
-**Active issue:** [#3 — independent planar 2R FK/IK validation](https://github.com/hamora1370/Physical-AI/issues/3)
+**Current teaching focus:** measured joint state, encoder reference and homing (SN01 / C01), connecting the SCARA mechanical design to robot feedback.
 
-## Next ONE action
+## Next ONE teaching action
 
-**Complete analytic 2R inverse kinematics as an independently authored, reusable function** `ik_2r(x, y, elbow, l1=0.13, l2=0.11)`: choose both explicitly named branches; return `None` for geometrically unreachable targets. Start with law of cosines for `q2` and a sign-aware expression for `q1`; do **one step at a time**, not a pre-written complete solution. Then test both branches via `FK(IK(target))`, annular boundaries 20/240 mm, unreachable target (0.20,0.20)m, and report joint-limit assumptions. Add tests under `tests/` and run `python3 -m unittest discover -s tests -v`. Fix/refactor iterative Jacobian solver's success/failure reporting only as needed for #3, preserving the original learner-authored evidence version.
+**How can SCARA-01 know the actual J1 angle immediately after power-on?** Explain absolute versus incremental encoders, motor-side versus joint-side feedback, the role of gear ratio and backlash, and why an incremental encoder without persistent reference normally needs a safe homing/calibration procedure. Start with one qualitative J1 thought experiment rather than another IK calculation or ROS infrastructure check. No hardware is assumed.
 
-## Verified baseline and constraints
+## Latest evidence / work remaining
 
-- Learner's 2R [FK](exercises/01_robot_math/scara_fk_practice.py) and [four local tests](exercises/01_robot_math/test_scara_fk_practice.py) passed (4/4); now mirrored in [root-discoverable regression tests](tests/test_scara_fk_practice.py). Root full suite has **not yet** been executed in the user's environment after the change.
-- Learner's [Jacobian IK experiment](exercises/01_robot_math/scara_jacobian_ik.py) converged for one target (120,140) mm with 0.0611 mm numerical residual; 9 angle updates despite reporting 8. It is **not** yet a reusable general IK interface. [Evidence](docs/evidence/2026-11-28-scara-jacobian-ik-checkpoint.md).
-- Q1 scope: [ADR-0003](docs/decisions/ADR-0003-Q1-scope-and-simulation-fallback.md) — hardware build not required, J4 dynamic simulation optional, ROS 2/URDF still preferred, reproducible kinematic fallback only with documented blockers. After #3, run time-boxed environment check (ROS_DISTRO, RViz, Gazebo/gz). No present simulator state is verified.
-- Mechanical work (bearing layout, motor placement, stiffness, feedback) continues in [#6](https://github.com/hamora1370/Physical-AI/issues/6) after this focused #3 gate.
-- [Q1 roadmap](docs/roadmap/Q1-2026-10.md) · [Skill matrix](docs/skills/SKILL_MATRIX.csv) · [Archived detailed history](docs/evidence/2026-11-28-next-session-history.md).
+- [2026-11-30 two-branch analytic IK checkpoint](docs/evidence/2026-11-30-scara-analytic-ik-roundtrip-user-report.md): **learner-reported 9/9 Python unit tests PASS** in their WSL checkout. `test_ik_fk_roundtrip` exercised `up` and `down` branches of Place (120,140) mm; both yielded x=0.120000,y=0.140000m when fed into FK. Previous eight FK tests also pass. The test output includes joint angle prints on importing `scara_ik_analytic.py`, a minor side effect still to clean up.
+- Analytical IK script `exercises/01_robot_math/scara_ik_analytic.py` and root test `tests/test_scara_ik_analytic.py` are **currently reported as local WSL files, not yet committed** to GitHub; exact code and full boundary coverage not independently inspected.
+- [Issue #3](https://github.com/hamora1370/Physical-AI/issues/3) remains **OPEN**: code commit/review, unreachable and radial boundary targets, joint limits, and explicit iterative numerical failure status still pending. User **explicitly requested a pause on IK and to move to newer topics**; do not insist on completing it in the next teaching session. Leave follow-up visible in issue/evidence, not the next teaching action.
+- Prior [mechanical bending/inertia checkpoint](docs/evidence/2026-11-28-scara-gravity-bending-and-inertia.md) supports future shaft/bearing and actuator design; [Issue #6](https://github.com/hamora1370/Physical-AI/issues/6) is still open.
+- [Q1 plan](docs/roadmap/Q1-2026-10.md) / [ADR-0003](docs/decisions/ADR-0003-Q1-scope-and-simulation-fallback.md): no Q1 physical build; RViz/Gazebo environment readiness still unverified. ROS/URDF preferred, evidence-based fallback permitted without calling unperformed gates passed.
+- Historical details: [2026-11-28 resume archive](docs/evidence/2026-11-28-next-session-history.md), [Jacobian IK evidence](docs/evidence/2026-11-28-scara-jacobian-ik-checkpoint.md).
+
+## Guiding style
+
+One engineering concept and one meaningful qualitative check at a time. Treat `q_commanded`, `q_motor_measured`, and `q_joint_measured` as distinct, and connect them to mechanical backlash, safety and eventual observed-state logs. Avoid repeated math drills or unnecessary bookkeeping.
