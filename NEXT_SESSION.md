@@ -2,18 +2,20 @@
 
 **Updated:** 2026-11-30  
 **Quarter:** Y1 / Q1 (ends 2027-01-24)  
-**Immediate priority:** environment readiness check for the PhysicalAI WSL2 distro, then resume mechanical [Issue #6](https://github.com/hamora1370/Physical-AI/issues/6).
+**Next focused work:** resume mechanical [Issue #6](https://github.com/hamora1370/Physical-AI/issues/6) after ROS environment inventory.
 
-## Next ONE action — time-boxed environment check
+## Next ONE teaching action
 
-**Collect actual environment evidence before installing software.** From the `PhysicalAI` WSL2 distro, check Linux release; `ROS_DISTRO` and `/opt/ros`; installed `ros-lyrical-desktop`, `ros-dev-tools`, and ROS 2 command availability; discover presence of `rviz2`, `gz`, and `gazebo`; capture outputs. Do not assume RViz/Gazebo were installed or working from previous talker/listener checks. Aim for a brief, ~30-minute readiness check, not a mandatory installation session. Link outcome to [Issue #2](https://github.com/hamora1370/Physical-AI/issues/2) / [ADR-0003](docs/decisions/ADR-0003-Q1-scope-and-simulation-fallback.md).
+**SCARA-01 J1 support design — make a mechanical cross-section decision.** Reuse earlier learner work: arm weight on horizontally extended SCARA causes a bending/overturning moment on vertical J1 shaft/bearing support, while ideal gravity torque about that axis is zero. Compare one bearing vs vertically separated bearing pair and the load path from printed link into the metallic shaft/base. Ask for one qualitative reasoned choice of support layout; then add transmission, gearing, encoder placement and backlash stepwise, avoiding unverified material/dimension claims. Later link this back to joint measured-state and homing. No hardware fabrication or purchase required in Q1.
 
-**Following this check:** return to mechanical [Issue #6](https://github.com/hamora1370/Physical-AI/issues/6) (J1 shaft/bearing load path, structural stiffness, transmissions, candidate measured-state-capable actuators/encoders). Encoder vs homing should appear **in that mechanical/feedback sequence**, not as an unscheduled standalone lesson before environment readiness.
+## Environment check now recorded
 
-## Latest evidence and limits
+[2026-11-30 PhysicalAI ROS 2 readiness evidence](docs/evidence/2026-11-30-physicalai-ros-environment-readiness.md): **learner-reported** WSL distro `PhysicalAI`, Ubuntu 26.04.1, ROS 2 Lyrical after sourcing, installed `ros-lyrical-desktop` and `ros-dev-tools`, discoverable `ros2` and `rviz2` executables; **`gz`/`gazebo` commands not found** on PATH. RViz GUI not yet launched/verified, nor has Gazebo simulation run. No installations were requested. Optional brief `rviz2` GUI launch check can be done when visual work becomes relevant; do not block returning to #6 on Gazebo installation.
 
-- [2026-11-30 analytic IK checkpoint](docs/evidence/2026-11-30-scara-analytic-ik-roundtrip-user-report.md): learner-reported 9/9 root unittest PASS, including Place (120,140) mm IK→FK for both elbow branches. Original FK tests remain verified. IK analytic source and new root IK test are **local to learner WSL** and have not been committed/reviewed in GitHub; they printed diagnostic angles on import.
-- [Issue #3](https://github.com/hamora1370/Physical-AI/issues/3) stays **OPEN** for code review/commit, boundaries, unreachable, limits, and numerical solver failure statuses. The learner explicitly chose to pause IK checks to study newer topics; do not imply closure.
-- [Mechanical concepts evidence](docs/evidence/2026-11-28-scara-gravity-bending-and-inertia.md): gravity/overturning moment, single-axis inertia and motor mass placement. No physical hardware is verified.
-- [Q1 scope ADR-0003](docs/decisions/ADR-0003-Q1-scope-and-simulation-fallback.md): physical prototype not required; J4 dynamic simulation optional; ROS/URDF preferred, kinematic fallback only after documented blocker and without marking unperformed simulation PASS.
-- [Archived earlier resume points](docs/evidence/2026-11-28-next-session-history.md). Style: one practical concept or check at a time, avoid duplicate administrative work.
+## Current learning evidence and unfinished gates
+
+- [2026-11-30 analytic IK checkpoint](docs/evidence/2026-11-30-scara-analytic-ik-roundtrip-user-report.md): learner-reported **9/9 tests PASS**, with both elbow branches' IK→FK at Place (120,140) mm. New analytic IK implementation and test are learner-local WSL files, not yet committed in GitHub.
+- [Issue #3](https://github.com/hamora1370/Physical-AI/issues/3) stays **OPEN**: code commit/review, workspace edges and invalid/unreachable targets, assumed joint limits, iterative non-convergence reporting. Learner explicitly postponed these to move on.
+- [Issue #6](https://github.com/hamora1370/Physical-AI/issues/6) remains **OPEN**. Prior [gravity/bending/inertia checkpoint](docs/evidence/2026-11-28-scara-gravity-bending-and-inertia.md) is the starting point; avoid repetitive numeric drills.
+- [Q1 scope ADR-0003](docs/decisions/ADR-0003-Q1-scope-and-simulation-fallback.md): Q1 physical prototype not required. ROS/URDF visualization/simulation remains a target, but executable presence alone does not validate GUI, robot motion or Gazebo; evidence-based kinematic fallback is allowed only with explicitly unmet gates.
+- [Archived history](docs/evidence/2026-11-28-next-session-history.md). Preferred style: one engineering concept and meaningful qualitative exercise at a time.
