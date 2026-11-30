@@ -94,18 +94,21 @@ The sketch describes **target centers**, not full tray rectangles. Real tray dim
 
 **Schedule boundary:** PD torque/second-order numerical work paused by agreement 2026-11-04. Brief ROS/local controller architecture review follows v0 workcell decision; Weeks 3–4 (Nov 9–22) independent 2R FK/IK in [Issue #3](https://github.com/hamora1370/Physical-AI/issues/3) remains mandatory. Guided P exercise was completed and evidenced in [2026-11-04 control note](../evidence/2026-11-04-scara-discrete-p-simulation.md).
 
-## G. J1 power transmission preference — 2026-11-30 (provisional)
+## G. J1 power transmission preference — 2026-11-30 (corrected)
 
-**Learner-stated preference:** for J1, favor **motor-to-output-shaft direct drive**, over a belt transmission, because the belt could add compliance/positioning uncertainty and extra radial loads to the pulley shaft bearings. The learner's preference is recorded; this is **not yet an approved motor or shaft design**, and no final mechanical transmission decision has been validated.
+**Learner clarification (explicit):** for J1, favor **beltless, coaxial transmission from the motor (optionally through a gearbox) to the J1 output shaft**. The learner did **NOT** request elimination of the gearbox or insist on a motor-to-joint 1:1 torque-motor design. An appropriate **gear reduction remains expressly allowed** and its ratio/type will be determined after torque, speed, stiffness, space and cost assessment.
 
-**Engineering interpretation / design checks:**
+**Motivation stated by the learner:** eliminating the belt avoids its tension-related extra radial load on pulley-shaft bearings and reduces a potential source of compliance / perceived play. This remains a learner design preference, **not final hardware selection**.
 
-- A properly pre-tensioned timing belt does not intrinsically have severe backlash, but has compliance and can introduce position error; belt pre-tension and operating belt forces impose radial loads on pulleys, shafts and bearings. Direct coupling eliminates these belt-specific sources.
-- Distinguish **true direct drive (no mechanical reduction)** from a gearmotor coaxially connected to the shaft: the latter can still have gear backlash and motor-side vs joint-side measurement differences.
-- Without reduction, required motor torque and thermal/size budget can rise for equivalent acceleration and joint holding/control constraints. Validate peak/continuous torque, moment of inertia, speed/acceleration and positional stiffness before selection.
-- Keep the arm's bending/overturning loads supported by a deliberately selected J1 bearing arrangement (e.g. separated bearings, subject to sizing); **do not assume the motor's own bearings can support the link's bending moment**. Check coupling alignment/rigidity if output shaft and motor shaft are separate.
-- Specify encoder location and whether it measures motor or actual J1 output as part of the eventual measured-state design.
+**Candidate configurations for comparison:**
 
-**Current decision:** compare a feasible direct-drive topology first, preserving belt or reduced-drive designs as alternatives if torque, bulk, cost or accuracy evidence warrants them. No parts ordered, sizing validated or physical tests performed.
+1. **Motor + coaxial gearbox + separately supported J1 shaft**, connected using a suitably torsionally stiff coupling (or another engineered compact interface). Gear reduction is allowed and the preferred starting alternative to check; the output shaft's own bearing arrangement reacts the arm's bending/overturning moment instead of passing it by default into motor/gearbox bearings.
+2. **Motor + coaxial gearbox with rated integral output bearing**, only if its manufacturer supports the required axial/radial and overturning moment loads; a separate supported shaft may still be preferable.
+3. **True 1:1 direct motor-to-shaft** only if peak/continuous torque and size make it viable; it is **not** the learner's required choice.
+4. **Belt transmission** remains an alternate contingency if design evidence later justifies it; user preference is to avoid it.
 
-**Next engineering exercise:** define J1 bearing/shaft load path and motor connection in a simple conceptual cross-section before choosing motor ratings.
+**Engineering considerations:** properly tensioned timing belts can have low backlash but add elasticity and radial pretension loads; a geared beltless drive removes belt effects, **not gearbox backlash or torsional compliance**. Planetary, strain-wave, cycloidal, and other gearboxes have varying backlash, efficiency and rigidity. Distinguish motor-angle from **actual output J1 angle** when specifying encoders, especially with gear reduction. Review gearbox load ratings, shaft bearings, torque/speed/acceleration, coupling alignment, stiffness and cost before approval.
+
+**Current decision:** **beltless and gearbox-permitted** J1 transmission, preliminary preference for a separately supported output shaft with motor/gearbox driving it coaxially. Ratio, gearbox type, bearing configuration and coupling are not yet specified or validated. No hardware tested or purchased.
+
+**Next engineering exercise:** establish bending/axial load path through J1 output bearings and the torque-only path through any motor/gearbox coupling in a conceptual cross-section, then assess geared motor options.
