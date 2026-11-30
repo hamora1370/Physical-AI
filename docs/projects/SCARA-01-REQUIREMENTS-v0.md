@@ -93,3 +93,19 @@ The sketch describes **target centers**, not full tray rectangles. Real tray dim
 **Next immediate learning task:** concise conceptual ROS 2 host → local motor controller → actuator/encoder feedback and watchdog separation (one simple diagram and one meaningful check); then begin independently implemented 2R FK/IK in Week 3 using the illustrative XY test points and explicit assumptions.
 
 **Schedule boundary:** PD torque/second-order numerical work paused by agreement 2026-11-04. Brief ROS/local controller architecture review follows v0 workcell decision; Weeks 3–4 (Nov 9–22) independent 2R FK/IK in [Issue #3](https://github.com/hamora1370/Physical-AI/issues/3) remains mandatory. Guided P exercise was completed and evidenced in [2026-11-04 control note](../evidence/2026-11-04-scara-discrete-p-simulation.md).
+
+## G. J1 power transmission preference — 2026-11-30 (provisional)
+
+**Learner-stated preference:** for J1, favor **motor-to-output-shaft direct drive**, over a belt transmission, because the belt could add compliance/positioning uncertainty and extra radial loads to the pulley shaft bearings. The learner's preference is recorded; this is **not yet an approved motor or shaft design**, and no final mechanical transmission decision has been validated.
+
+**Engineering interpretation / design checks:**
+
+- A properly pre-tensioned timing belt does not intrinsically have severe backlash, but has compliance and can introduce position error; belt pre-tension and operating belt forces impose radial loads on pulleys, shafts and bearings. Direct coupling eliminates these belt-specific sources.
+- Distinguish **true direct drive (no mechanical reduction)** from a gearmotor coaxially connected to the shaft: the latter can still have gear backlash and motor-side vs joint-side measurement differences.
+- Without reduction, required motor torque and thermal/size budget can rise for equivalent acceleration and joint holding/control constraints. Validate peak/continuous torque, moment of inertia, speed/acceleration and positional stiffness before selection.
+- Keep the arm's bending/overturning loads supported by a deliberately selected J1 bearing arrangement (e.g. separated bearings, subject to sizing); **do not assume the motor's own bearings can support the link's bending moment**. Check coupling alignment/rigidity if output shaft and motor shaft are separate.
+- Specify encoder location and whether it measures motor or actual J1 output as part of the eventual measured-state design.
+
+**Current decision:** compare a feasible direct-drive topology first, preserving belt or reduced-drive designs as alternatives if torque, bulk, cost or accuracy evidence warrants them. No parts ordered, sizing validated or physical tests performed.
+
+**Next engineering exercise:** define J1 bearing/shaft load path and motor connection in a simple conceptual cross-section before choosing motor ratings.
