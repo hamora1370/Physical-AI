@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""SCARA-01 parametric mechanical sizing study (standard library only).
+
+Run: python3 sizing.py
+     python3 sizing.py --case heavy --shaft-mm 15 --bearing-gap-mm 60
+     python3 sizing.py --self-test
+
+LEARNING MAP
+  1. Mass/COM:  M = sum(m), r_com = sum(m*r)/M.
+  2. Inertia:   J = sum(m*r**2) (plus distributed-link inertia).
+  3. Dynamics:  tau = M(q)*q_ddot + velocity-coupling terms.
+  4. Bearings:  reaction due to an overturning couple ~ moment / spacing.
+  5. Shaft:     stress scales as 1/d**3; bending/twist as 1/d**4.
+
+All default masses, radii, geometry, trajectory and material parameters are
+HYPOTHESES for comparing designs, not measurements or certified component sizes.
+This program is NOT a robot controller or a complete safety/life calculation.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from math import cos, degrees, hypot, pi, sin, sqrt
+
+G = 9.81  # gravitational acceleration [m/s^2]
+
+
+@dataclass(frozen=True)
+class Component:
+    name: str
+    base_kg: float
+    heavy_kg: float
+    location: str  # hub | link1 | at_j2 | link2 | on_link2
+    s_from_j2_m: float = 0.0  # only for on_link2
+
+    def mass(self, case: str) -> float:
+        return self.base_kg if case == "base" else self.heavy_kg
+
+
+# EDIT HERE FIRST.  The 4.5/6.0 kg values are assumed screening cases only.
+PARTS = (
+    Component("J1 rotating shaft + hub", .20, .25, "hub"),
+    Component("Link 1 (uniform)", .35, .50, "link1"),
+    Component("J2 motor, gearbox, supports", 1.30, 1.70, "at_j2"),
+    Component("Link 2 (uniform)", .35, .50, "link2"),
+    Component("J3 motor near J2", .40, .55, "on_link2", .040),
+    Component("J3 distal Z guide + screw", .70, 1.00, "on_link2", .105),
+    Component("J4 wrist drive", .55, .70, "on_link2", .110),
+    Component("Powered gripper", .40, .50, "on_link2", .110),
+    Component("Payload (assumed)", .10, .10, "on_link2", .110),
+    Component("Cables, mounts, J3 belt", .15, .20, "on_link2", .040),
+)
+
+
+@dataclass(frozen=True)
+class Geometry:
+    l1_m: float = .130
+    l2_m: float = .110
+    # The hub's COM is ON J1; this is its assumed radius of gyration, not COM offset.
+    hub_gyration_radius_m: float = .020
+
+
+@dataclass(frozen=True)
+class Mechanics:
+    shaft_d_m: float = .020
+    bearing_span_m: float = .050  # idealized effective support spacing
+    flange_overhang_m: float = .015
+    shaft_torsion_length_m: float = .075
+    young_pa: float = 200e9
+    shear_pa: float = 79e9
+    move_angle_rad: float = pi / 2
+    move_time_s: float = 1.0
+    gear_ratio: float = 10.0
+    gear_efficiency: float = .90  # illustrative constant efficiency
+    motor_rotor_inertia_kgm2: float = 2e-6  # NOT a selected motor
+
+
+@dataclass(frozen=True)
+class MassProperties:
+    total_kg: float
+    x_com_m: float
+    y_com_m: float
+    j1_kgm2: float
+    j2_kgm2: float
+    link2_mass_kg: float
+    link2_local_com_m: float
+    coupling_B_kgm2: float  # l1 * sum(m*s) for link2-attached assembly
+
+    @property
+    def radial_com_m(self) -> float:
+        return hypot(self.x_com_m, self.y_com_m)
+
+    @property
+    def gravity_moment_nm(self) -> float:
+        return self.total_kg * G * self.radial_com_m
+
+
+def component_contribution(
+    item: Component, case: str, geo: Geometry, q2_rad: float
+) -> tuple[float, float, float, float, float, float]:
+    """Returns mass, J1-COM x/y, J1 inertia, J2 inertia and link2 first moment.
+
+    The x,y returned are coordinates of this item's COM (not mass moments).
+    Links are ideal slender uniform line segments. Other parts are point masses.
+    """
+    m, l1, l2 = item.mass(case), geo.l1_m, geo.l2_m
+    c, s = cos(q2_rad), sin(q2_rad)
+    if item.location == "hub":
+        return m, 0.0, 0.0, m * geo.hub_gyration_radius_m**2, 0.0, 0.0
+    if item.location == "link1":
+        return m, l1 / 2, 0.0, m * l1**2 / 3, 0.0, 0.0
+    if item.location == "at_j2":
+        return m, l1, 0.0, m * l1**2, 0.0, 0.0
+    if item.location == "link2":
+        x, y = l1 + l2 / 2 * c, l2 / 2 * s
+        j2 = m * l2**2 / 3
+        j1 = m * (l1**2 + l1 * l2 * c + l2**2 / 3)
+        return m, x, y, j1, j2, m * l2 / 2
+    if item.location == "on_link2":
+        r = item.s_from_j2_m
+        x, y = l1 + r * c, r * s
+        return m, x, y, m * (l1**2 + r**2 + 2*l1*r*c), m*r**2, m*r
+    raise ValueError(f"Unknown location: {item.location}")
+
+
+def mass_properties(case: str, q2_rad: float, geo: Geometry) -> MassProperties:
+    total = mx = my = j1 = j2 = first = distal = 0.0
+    for part in PARTS:
+        m, x, y, i1, i2, ms = component_contribution(part, case, geo, q2_rad)
+        total += m
+        mx += m*x
+        my += m*y
+        j1 += i1
+        j2 += i2
+        first += ms
+        if part.location in ("link2", "on_link2"):
+            distal += m
+    return MassProperties(total, mx/total, my/total, j1, j2, distal,
+                          first/distal, geo.l1_m * first)
+
+
+def triangular_profile(t_s: float, duration_s: float, angle_rad: float) -> tuple[float, float, float]:
+    """Position, velocity, acceleration for a rest-to-rest triangular speed move."""
+    half = duration_s / 2
+    a = 4 * angle_rad / duration_s**2
+    if t_s <= half:
+        return .5*a*t_s**2, a*t_s, a
+    dt = t_s-half
+    vpeak = a*half
+    return angle_rad/2 + vpeak*dt - .5*a*dt**2, vpeak-a*dt, -a
+
+
+def joint_torques(
+    case: str, q2: float, w1: float, w2: float, a1: float, a2: float, geo: Geometry
+) -> tuple[float, float]:
+    """Ideal 2R horizontal rigid-arm joint torques [Nm], NO motor/gear inertia.
+
+    M11=J1(q2), M12=J2+B*cos(q2), M22=J2, B=l1*sum(m*s).
+    The velocity terms capture simplified centrifugal/Coriolis coupling.
+    """
+    mass = mass_properties(case, q2, geo)
+    B = mass.coupling_B_kgm2
+    m11 = mass.j1_kgm2
+    m12 = mass.j2_kgm2 + B*cos(q2)
+    m22 = mass.j2_kgm2
+    tau1 = m11*a1 + m12*a2 - B*sin(q2)*(2*w1*w2 + w2*w2)
+    tau2 = m12*a1 + m22*a2 + B*sin(q2)*w1*w1
+    return tau1, tau2
+
+
+def coupled_motion(case: str, geo: Geometry, mech: Mechanics, samples: int = 4000) -> tuple[float, float, float, float]:
+    """Illustrative simultaneous +90deg for J1 AND J2; not a path plan."""
+    peak1 = peak2 = sumsq1 = sumsq2 = 0.0
+    # Avoid exactly the discontinuity t = T/2: sample each interval at midpoint.
+    for i in range(samples):
+        t = mech.move_time_s * (i + .5) / samples
+        q2, w2, a2 = triangular_profile(t, mech.move_time_s, mech.move_angle_rad)
+        _q1, w1, a1 = triangular_profile(t, mech.move_time_s, mech.move_angle_rad)
+        t1, t2 = joint_torques(case, q2, w1, w2, a1, a2, geo)
+        peak1 = max(peak1, abs(t1))
+        peak2 = max(peak2, abs(t2))
+        sumsq1 += t1*t1
+        sumsq2 += t2*t2
+    return peak1, peak2, sqrt(sumsq1 / samples), sqrt(sumsq2 / samples)
+
+
+def shaft_screen(bend_nm: float, yaw_torque_nm: float, reach_m: float, m: Mechanics) -> dict[str, float]:
+    """Ideal solid uniform steel beam and ideal point support reactions.
+
+    Real bearing clearance, preload stiffness, housing compliance, shaft steps,
+    loads outside idealized end couple and fatigue are all NOT INCLUDED.
+    """
+    d, h, a, E = m.shaft_d_m, m.bearing_span_m, m.flange_overhang_m, m.young_pa
+    I = pi*d**4/64
+    Jp = pi*d**4/32
+    sigma = 32*bend_nm/(pi*d**3)
+    tau = 16*yaw_torque_nm/(pi*d**3)
+    slope = bend_nm*(h/3 + a)/(E*I)
+    displacement = bend_nm*(a*h/3 + a*a/2)/(E*I)
+    phi = yaw_torque_nm*m.shaft_torsion_length_m/(m.shear_pa*Jp)
+    return {
+        "moment_reaction_n": bend_nm/h,
+        "von_mises_mpa": sqrt(sigma*sigma+3*tau*tau)/1e6,
+        "tilt_mrad": slope*1e3,
+        "flange_translation_mm": displacement*1e3,
+        "tip_vertical_from_shaft_mm": (displacement+reach_m*slope)*1e3,
+        "twist_deg": degrees(phi),
+        "tip_tangential_from_shaft_mm": reach_m*phi*1e3,
+    }
+
+
+def print_case(case: str, geo: Geometry, mech: Mechanics) -> None:
+    name = "4.5 kg design hypothesis" if case == "base" else "6.0 kg heavier hypothesis"
+    mass = mass_properties(case, 0.0, geo)
+    a_peak = 4*mech.move_angle_rad/mech.move_time_s**2
+    w_peak_rpm = (2*mech.move_angle_rad/mech.move_time_s)*60/(2*pi)
+    one_axis_tau = mass.j1_kgm2*a_peak
+    pk1, pk2, rms1, rms2 = coupled_motion(case, geo, mech)
+    beam = shaft_screen(mass.gravity_moment_nm, pk1, geo.l1_m+geo.l2_m, mech)
+
+    print(f"\n=== {name} ===")
+    print("Step 1: Mass and center of mass (q2=0, fully extended)")
+    print("  m [kg]  x_COM [mm]  J1 [kg m^2]  J2 [kg m^2]   component")
+    for part in PARTS:
+        mv, x, _, j1, j2, _ = component_contribution(part, case, geo, 0.0)
+        print(f"  {mv:5.2f}     {x*1000:7.1f}     {j1:9.6f}    {j2:9.6f}   {part.name}")
+    print(f"  TOTAL {mass.total_kg:.2f} kg; COM from J1: {mass.x_com_m*1e3:.1f} mm")
+    print(f"  J1 inertia: {mass.j1_kgm2:.6f} kg m^2; J2: {mass.j2_kgm2:.6f} kg m^2")
+    print(f"  Mass on the J2 output: {mass.link2_mass_kg:.2f} kg at s={mass.link2_local_com_m*1e3:.1f} mm")
+
+    print("Step 2: Gravity -> J1 support loads (NOT J1 yaw motor torque)")
+    print(f"  Axial weight: {mass.total_kg*G:.2f} N; overturning: {mass.gravity_moment_nm:.3f} N m")
+    print(f"  Ideal bearing radial couple per side: M/h={beam['moment_reaction_n']:.1f} N")
+
+    print("Step 3: Motion -> motor/gearbox output load (ideal model only)")
+    print(f"  J1 {degrees(mech.move_angle_rad):.0f} deg in {mech.move_time_s:.2f} s: "
+          f"alpha peak={a_peak:.3f} rad/s^2, omega peak={w_peak_rpm:.1f} rpm")
+    print(f"  J1-only load inertia peak: {one_axis_tau:.3f} N m")
+    print(f"  Both J1 and J2 moving identically: J1 peak={pk1:.3f}, RMS={rms1:.3f} N m; "
+          f"J2 peak={pk2:.3f}, RMS={rms2:.3f} N m")
+    motor_load_only = pk1/(mech.gear_ratio*mech.gear_efficiency)
+    rotor_only = mech.motor_rotor_inertia_kgm2*mech.gear_ratio*a_peak
+    print(f"  Illustrative J1 gear {mech.gear_ratio:g}:1: peak motor speed "
+          f"{w_peak_rpm*mech.gear_ratio:.0f} rpm")
+    print(f"  Motor torque estimate = peak output load/(N*eta) {motor_load_only:.4f} "
+          f"+ rotor accel {rotor_only:.4f} = {motor_load_only+rotor_only:.4f} N m")
+    print("  (Ignores gear input inertia/friction, real efficiency, duty and emergencies.)")
+
+    print("Step 4: Shaft/bearing idealized stress and deflection")
+    print(f"  Shaft {mech.shaft_d_m*1000:.0f} mm, h={mech.bearing_span_m*1000:.0f} mm, "
+          f"overhang={mech.flange_overhang_m*1000:.0f} mm")
+    print(f"  von Mises={beam['von_mises_mpa']:.2f} MPa; "
+          f"shaft-only tilt={beam['tilt_mrad']:.3f} mrad")
+    print(f"  Shaft-only tip vertical displacement={beam['tip_vertical_from_shaft_mm']:.3f} mm")
+    print(f"  Shaft-only twist={beam['twist_deg']:.4f} deg; "
+          f"tip tangential shift={beam['tip_tangential_from_shaft_mm']:.3f} mm")
+    print("  (Not predicted total robot accuracy; bearing/housing/link compliances absent.)")
+
+
+def self_test() -> None:
+    geo = Geometry()
+    base, heavy = (mass_properties(c, 0, geo) for c in ("base", "heavy"))
+    def close(actual: float, expected: float, tol: float = 1e-5) -> None:
+        assert abs(actual-expected) < tol, (actual, expected)
+    close(base.total_kg, 4.5)
+    close(heavy.total_kg, 6.0)
+    close(base.x_com_m, .17033)
+    close(heavy.x_com_m, .17008)
+    close(base.j1_kgm2, .1513858)
+    close(heavy.j1_kgm2, .2010433)
+    close(base.j2_kgm2, .0227142)
+    close(heavy.j2_kgm2, .0299717)
+    close(base.gravity_moment_nm, 7.5194, .001)
+    close(heavy.gravity_moment_nm, 10.0111, .001)
+    assert base.j1_kgm2 > base.j2_kgm2 > 0
+    # The J2 motor housing mass belongs to J1, not J2 output inertial load.
+    j2_drive = next(p for p in PARTS if p.location == "at_j2")
+    assert component_contribution(j2_drive, "base", geo, 0.0)[4] == 0.0
+    # At full extension q2=0 and all rates zero, dynamic terms reduce to M(q)*q_ddot.
+    t1, t2 = joint_torques("base", 0, 0, 0, 1, 0, geo)
+    close(t1, base.j1_kgm2)
+    close(t2, base.j2_kgm2 + base.coupling_B_kgm2)
+    print("Reference sizing checks passed (illustrative reference model only).")
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--case", choices=("base", "heavy", "both"), default="both")
+    parser.add_argument("--shaft-mm", type=float, default=20.0)
+    parser.add_argument("--bearing-gap-mm", type=float, default=50.0)
+    parser.add_argument("--overhang-mm", type=float, default=15.0)
+    parser.add_argument("--torsion-length-mm", type=float, default=75.0)
+    parser.add_argument("--move-time-s", type=float, default=1.0)
+    parser.add_argument("--ratio", type=float, default=10.0)
+    parser.add_argument("--self-test", action="store_true", help="check reference equations and mass budget")
+    args = parser.parse_args()
+    for flag in ("shaft_mm", "bearing_gap_mm", "move_time_s", "ratio", "torsion_length_mm"):
+        if getattr(args, flag) <= 0:
+            parser.error(f"--{flag.replace('_', '-')} must be > 0")
+    if args.overhang_mm < 0:
+        parser.error("--overhang-mm must be >= 0")
+    return args
+
+
+def main() -> None:
+    args = parse_args()
+    if args.self_test:
+        self_test()
+        return
+    geo = Geometry()
+    mech = Mechanics(shaft_d_m=args.shaft_mm/1000,
+                     bearing_span_m=args.bearing_gap_mm/1000,
+                     flange_overhang_m=args.overhang_mm/1000,
+                     shaft_torsion_length_m=args.torsion_length_mm/1000,
+                     move_time_s=args.move_time_s, gear_ratio=args.ratio)
+    print("SCARA-01 | PARAMETRIC SIZING STUDY | UNVALIDATED HYPOTHESES")
+    print("Assumptions: J2=0 extended for COM/shaft; simultaneous ideal J1/J2 trial for dynamics.")
+    for case in (("base", "heavy") if args.case == "both" else (args.case,)):
+        print_case(case, geo, mech)
+    print("\nNEXT LEARNING CHECK: Change one assumption, predict which result changes and why.")
+    print("Not included: real bearing preload/life, housing and link flexibility, fatigue, shock, actual CAD BOM.")
+
+
+if __name__ == "__main__":
+    main()
