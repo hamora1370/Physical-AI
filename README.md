@@ -47,6 +47,7 @@ This is a learning repository; it is **not** a safety-certified robot controller
 | Review cadence | [Reviews](docs/reviews/README.md) |
 | Learning resources | [Resource index](references/RESOURCES.md) |
 | AI review / collaboration | [Review prompt](docs/reviews/AI_REVIEW_PROMPT.md) · [AGENTS.md](AGENTS.md) |
+| Parametric SCARA mechanical sizing | [sizing.py](sizing.py) — mass, COM, J1/J2 coupled dynamics, bearing and shaft study (hypotheses; run --self-test) |
 | Last state, next action | [NEXT_SESSION.md](NEXT_SESSION.md) |
 | Scope decisions | [ADR-0001](docs/decisions/ADR-0001-scope.md) |
 
