@@ -9,6 +9,7 @@ LEARNING MAP
   1. Mass/COM:  M = sum(m), r_com = sum(m*r)/M.
   2. Inertia:   J = sum(m*r**2) (plus distributed-link inertia).
   3. Dynamics:  tau = M(q)*q_ddot + velocity-coupling terms.
+  3a. Kinetic friction (output-side): Coulomb sign(omega) + viscous b*omega.
   4. Bearings:  reaction due to an overturning couple ~ moment / spacing.
   5. Shaft:     stress scales as 1/d**3; bending/twist as 1/d**4.
 
@@ -74,6 +75,13 @@ class Mechanics:
     gear_ratio: float = 10.0
     gear_efficiency: float = .90  # illustrative constant efficiency
     motor_rotor_inertia_kgm2: float = 2e-6  # NOT a selected motor
+    # Joint-output EXTERNAL kinetic friction, excluding internal gearbox loss.
+    # Defaults ZERO: measured friction is currently unknown. Do not treat demo
+    # CLI values as specifications for the robot.
+    j1_coulomb_nm: float = 0.0
+    j1_viscous_nms_per_rad: float = 0.0
+    j2_coulomb_nm: float = 0.0
+    j2_viscous_nms_per_rad: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -169,8 +177,31 @@ def joint_torques(
     return tau1, tau2
 
 
-def coupled_motion(case: str, geo: Geometry, mech: Mechanics, samples: int = 4000) -> tuple[float, float, float, float]:
-    """Illustrative simultaneous +90deg for J1 AND J2; not a path plan."""
+
+def kinetic_friction_nm(
+    omega_rad_s: float, coulomb_nm: float, viscous_nms_per_rad: float
+) -> float:
+    """Positive drive torque needed to OVERCOME kinetic joint friction [Nm].
+
+    For nonzero motion: T = Tc*sign(omega) + b*omega.
+    At omega=0, we return 0 solely as a trajectory-sampling convention;
+    real STATIC friction may take any value in a finite interval, and
+    breakaway/stiction torque is NOT predicted by this function.
+    This is output-side joint/bearing/link friction; do NOT count gear
+    internal losses here and again through gear efficiency.
+    """
+    if omega_rad_s > 0:
+        return coulomb_nm + viscous_nms_per_rad * omega_rad_s
+    if omega_rad_s < 0:
+        return -coulomb_nm + viscous_nms_per_rad * omega_rad_s
+    return 0.0
+
+
+def coupled_motion(
+    case: str, geo: Geometry, mech: Mechanics, samples: int = 4000,
+    include_friction: bool = True,
+) -> tuple[float, float, float, float]:
+    """Ideal 2R trajectory; optional hypothesized kinetic friction on outputs."""
     peak1 = peak2 = sumsq1 = sumsq2 = 0.0
     # Avoid exactly the discontinuity t = T/2: sample each interval at midpoint.
     for i in range(samples):
@@ -178,6 +209,9 @@ def coupled_motion(case: str, geo: Geometry, mech: Mechanics, samples: int = 400
         q2, w2, a2 = triangular_profile(t, mech.move_time_s, mech.move_angle_rad)
         _q1, w1, a1 = triangular_profile(t, mech.move_time_s, mech.move_angle_rad)
         t1, t2 = joint_torques(case, q2, w1, w2, a1, a2, geo)
+        if include_friction:
+            t1 += kinetic_friction_nm(w1, mech.j1_coulomb_nm, mech.j1_viscous_nms_per_rad)
+            t2 += kinetic_friction_nm(w2, mech.j2_coulomb_nm, mech.j2_viscous_nms_per_rad)
         peak1 = max(peak1, abs(t1))
         peak2 = max(peak2, abs(t2))
         sumsq1 += t1*t1
@@ -216,6 +250,9 @@ def print_case(case: str, geo: Geometry, mech: Mechanics) -> None:
     a_peak = 4*mech.move_angle_rad/mech.move_time_s**2
     w_peak_rpm = (2*mech.move_angle_rad/mech.move_time_s)*60/(2*pi)
     one_axis_tau = mass.j1_kgm2*a_peak
+    ideal_pk1, ideal_pk2, ideal_rms1, ideal_rms2 = coupled_motion(
+        case, geo, mech, include_friction=False
+    )
     pk1, pk2, rms1, rms2 = coupled_motion(case, geo, mech)
     beam = shaft_screen(mass.gravity_moment_nm, pk1, geo.l1_m+geo.l2_m, mech)
 
@@ -237,15 +274,21 @@ def print_case(case: str, geo: Geometry, mech: Mechanics) -> None:
     print(f"  J1 {degrees(mech.move_angle_rad):.0f} deg in {mech.move_time_s:.2f} s: "
           f"alpha peak={a_peak:.3f} rad/s^2, omega peak={w_peak_rpm:.1f} rpm")
     print(f"  J1-only load inertia peak: {one_axis_tau:.3f} N m")
-    print(f"  Both J1 and J2 moving identically: J1 peak={pk1:.3f}, RMS={rms1:.3f} N m; "
+    print(f"  Ideal 2R dynamics, no friction: J1 peak={ideal_pk1:.3f}, RMS={ideal_rms1:.3f}; "
+          f"J2 peak={ideal_pk2:.3f}, RMS={ideal_rms2:.3f} N m")
+    print(f"  Hypothesized OUTPUT friction: J1 Tc={mech.j1_coulomb_nm:.3f} N m, "
+          f"b={mech.j1_viscous_nms_per_rad:.3f} N m s/rad; "
+          f"J2 Tc={mech.j2_coulomb_nm:.3f}, b={mech.j2_viscous_nms_per_rad:.3f}")
+    print(f"  Dynamics + kinetic friction: J1 peak={pk1:.3f}, RMS={rms1:.3f}; "
           f"J2 peak={pk2:.3f}, RMS={rms2:.3f} N m")
     motor_load_only = pk1/(mech.gear_ratio*mech.gear_efficiency)
     rotor_only = mech.motor_rotor_inertia_kgm2*mech.gear_ratio*a_peak
     print(f"  Illustrative J1 gear {mech.gear_ratio:g}:1: peak motor speed "
           f"{w_peak_rpm*mech.gear_ratio:.0f} rpm")
-    print(f"  Motor torque estimate = peak output load/(N*eta) {motor_load_only:.4f} "
-          f"+ rotor accel {rotor_only:.4f} = {motor_load_only+rotor_only:.4f} N m")
-    print("  (Ignores gear input inertia/friction, real efficiency, duty and emergencies.)")
+    print(f"  Rough MOTION-side magnitude only: peak |T_out|/(N*eta)={motor_load_only:.4f} "
+          f"+ rotor accel magnitude~{rotor_only:.4f} = {motor_load_only+rotor_only:.4f} N m")
+    print("  (Not correct for all braking/regenerative phases; gearbox loss, static friction,")
+    print("   gear inertia, real efficiency, duty and emergencies remain unmodeled.)")
 
     print("Step 4: Shaft/bearing idealized stress and deflection")
     print(f"  Shaft {mech.shaft_d_m*1000:.0f} mm, h={mech.bearing_span_m*1000:.0f} mm, "
@@ -281,6 +324,15 @@ def self_test() -> None:
     t1, t2 = joint_torques("base", 0, 0, 0, 1, 0, geo)
     close(t1, base.j1_kgm2)
     close(t2, base.j2_kgm2 + base.coupling_B_kgm2)
+    # Signed kinetic friction: opposes motion; STATIC stiction remains unknown.
+    close(kinetic_friction_nm(3.0, .08, .015), .125)
+    close(kinetic_friction_nm(-3.0, .08, .015), -.125)
+    close(kinetic_friction_nm(0.0, .08, .015), 0.0)
+    # Turning the example friction on must alter the trajectory torques.
+    demo = Mechanics(j1_coulomb_nm=.08, j1_viscous_nms_per_rad=.015)
+    ideal = coupled_motion("heavy", geo, demo, include_friction=False)
+    with_friction = coupled_motion("heavy", geo, demo, include_friction=True)
+    assert any(abs(a-b)>1e-4 for a,b in zip(ideal,with_friction))
     print("Reference sizing checks passed (illustrative reference model only).")
 
 
@@ -294,6 +346,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--torsion-length-mm", type=float, default=75.0)
     parser.add_argument("--move-time-s", type=float, default=1.0)
     parser.add_argument("--ratio", type=float, default=10.0)
+    parser.add_argument("--j1-coulomb", type=float, default=0.0,
+                        help="hypothetical output Coulomb friction J1 [Nm]")
+    parser.add_argument("--j2-coulomb", type=float, default=0.0,
+                        help="hypothetical output Coulomb friction J2 [Nm]")
+    parser.add_argument("--j1-viscous", type=float, default=0.0,
+                        help="hypothetical output viscous coefficient J1 [Nm*s/rad]")
+    parser.add_argument("--j2-viscous", type=float, default=0.0,
+                        help="hypothetical output viscous coefficient J2 [Nm*s/rad]")
     parser.add_argument("--self-test", action="store_true", help="check reference equations and mass budget")
     args = parser.parse_args()
     for flag in ("shaft_mm", "bearing_gap_mm", "move_time_s", "ratio", "torsion_length_mm"):
@@ -301,6 +361,9 @@ def parse_args() -> argparse.Namespace:
             parser.error(f"--{flag.replace('_', '-')} must be > 0")
     if args.overhang_mm < 0:
         parser.error("--overhang-mm must be >= 0")
+    for flag in ("j1_coulomb", "j2_coulomb", "j1_viscous", "j2_viscous"):
+        if getattr(args, flag) < 0:
+            parser.error(f"--{flag.replace('_', '-')} must be >= 0")
     return args
 
 
@@ -314,7 +377,11 @@ def main() -> None:
                      bearing_span_m=args.bearing_gap_mm/1000,
                      flange_overhang_m=args.overhang_mm/1000,
                      shaft_torsion_length_m=args.torsion_length_mm/1000,
-                     move_time_s=args.move_time_s, gear_ratio=args.ratio)
+                     move_time_s=args.move_time_s, gear_ratio=args.ratio,
+                     j1_coulomb_nm=args.j1_coulomb,
+                     j2_coulomb_nm=args.j2_coulomb,
+                     j1_viscous_nms_per_rad=args.j1_viscous,
+                     j2_viscous_nms_per_rad=args.j2_viscous)
     print("SCARA-01 | PARAMETRIC SIZING STUDY | UNVALIDATED HYPOTHESES")
     print("Assumptions: J2=0 extended for COM/shaft; simultaneous ideal J1/J2 trial for dynamics.")
     for case in (("base", "heavy") if args.case == "both" else (args.case,)):
