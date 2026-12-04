@@ -11,6 +11,7 @@ LEARNING MAP
   3. Dynamics:  tau = M(q)*q_ddot + velocity-coupling terms.
   3a. Kinetic friction (output-side): Coulomb sign(omega) + viscous b*omega.
   3b. Ideal ratio optimum for a single joint: N*=sqrt(J_load/J_motor).
+  3c. Nonideal drive screen: gear power flow, motor torque-speed limits.
   4. Bearings:  reaction due to an overturning couple ~ moment / spacing.
   5. Shaft:     stress scales as 1/d**3; bending/twist as 1/d**4.
 
@@ -23,7 +24,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from math import cos, degrees, hypot, pi, sin, sqrt
+from math import ceil, cos, degrees, hypot, log, pi, sin, sqrt
 
 G = 9.81  # gravitational acceleration [m/s^2]
 
@@ -235,6 +236,174 @@ def print_ratio_study(case: str, geo: Geometry, mech: Mechanics,
     print("  real speed-torque envelope, J1/J2 cross-coupling and emergency stops.")
 
 
+
+@dataclass(frozen=True)
+class DriveAssumptions:
+    """HYPOTHETICAL motor+gear parameters; not a selected product or measured data."""
+    motor_continuous_nm: float = 0.16
+    motor_peak_nm: float = 0.48
+    motor_base_rpm: float = 3000.0
+    motor_max_rpm: float = 5000.0
+    stage_forward_eta: float = 0.97
+    stage_reverse_eta: float = 0.95
+    stage_max_ratio: float = 10.0
+    gear_input_inertia_per_stage_kgm2: float = 0.0
+    dwell_s: float = 0.0
+
+
+def gearbox_stage_screen(ratio: float, drive: DriveAssumptions) -> tuple[int, float, float]:
+    """Illustrative MINIMUM number of stages if each stage ratio <= stage_max_ratio.
+
+    This is not a gear manufacturer selection; feasible ratio combinations, torque
+    ratings and stage topology must still be confirmed in a real catalogue.
+    """
+    if ratio < 1:
+        raise ValueError("This educational gear study requires ratio >= 1.")
+    stages = max(1, ceil(log(ratio) / log(drive.stage_max_ratio) - 1e-12))
+    return (stages, drive.stage_forward_eta**stages,
+            drive.stage_reverse_eta**stages)
+
+
+def motor_torque_capacity_nm(rpm: float, drive: DriveAssumptions) -> tuple[float, float]:
+    """Illustrative continuous and transient torque envelope at abs motor speed.
+
+    Constant torque up to base speed, constant POWER above it to max speed.
+    This is a classroom curve; real servo motor AND drive curves are mandatory.
+    Returns (continuous, peak), and (0,0) above maximum speed.
+    """
+    speed = abs(rpm)
+    if speed > drive.motor_max_rpm + 1e-10:
+        return 0.0, 0.0
+    scale = min(1.0, drive.motor_base_rpm / max(speed, 1e-12))
+    return drive.motor_continuous_nm * scale, drive.motor_peak_nm * scale
+
+
+def motor_torque_from_joint_nm(
+    joint_torque_nm: float, output_speed_rad_s: float,
+    output_acceleration_rad_s2: float, ratio: float,
+    eta_forward: float, eta_reverse: float,
+    input_inertia_kgm2: float,
+) -> tuple[float, str]:
+    """Signed motor torque = transmitted joint load + input inertia acceleration.
+
+    Forward power transfer: joint_tau*joint_omega > 0;
+      T_transmitted = joint_tau / (N * eta_forward).
+    Backdrive/regeneration: joint_tau*joint_omega < 0;
+      T_transmitted = eta_reverse * joint_tau / N.
+
+    At zero joint power we use the IDEAL static transmission convention as a
+    placeholder, NOT a static holding/breakaway calculation. Internal gear
+    friction is represented only by stage efficiencies (not output Coulomb b).
+    The input inertia is motor rotor + any *separately specified* equivalent
+    gear input inertia, to avoid silently assuming unknown gearbox internals.
+    """
+    power = joint_torque_nm * output_speed_rad_s
+    if power > 1e-12:
+        transmitted = joint_torque_nm/(ratio * eta_forward)
+        mode = "motoring"
+    elif power < -1e-12:
+        transmitted = joint_torque_nm * eta_reverse/ratio
+        mode = "backdriving"
+    else:
+        transmitted = joint_torque_nm/ratio
+        mode = "zero-power (unqualified)"
+    return transmitted + input_inertia_kgm2 * ratio * output_acceleration_rad_s2, mode
+
+
+def drive_ratio_screen(
+    case: str, geo: Geometry, mech: Mechanics, drive: DriveAssumptions,
+    ratio: float, samples: int = 2000,
+) -> dict[str, float | int | bool]:
+    """J1 ONLY, with J2 held at q2=0: a motion-phase torque-speed screen.
+
+    Samples midpoint of a synthetic 90deg/1s triangular speed trajectory.
+    Returns signed motor-torque peak magnitude, RMS over move+zero-torque dwell,
+    speed feasibility, peak-envelope feasibility, and a conservative constant
+    minimum-continuous-torque comparison. This is NOT a thermal model or safety gate.
+    """
+    stages, eta_f, eta_r = gearbox_stage_screen(ratio, drive)
+    inertia = mass_properties(case, 0.0, geo).j1_kgm2
+    input_j = (mech.motor_rotor_inertia_kgm2
+               + stages*drive.gear_input_inertia_per_stage_kgm2)
+    if samples <= 0:
+        raise ValueError("Number of samples must be positive.")
+    sum_sq, max_abs, max_rpm, peak_util = 0.0, 0.0, 0.0, 0.0
+    speed_ok = peak_ok = True
+    regen_samples = 0
+    for i in range(samples):
+        t = mech.move_time_s*(i+.5)/samples
+        _, omega, alpha = triangular_profile(t, mech.move_time_s,
+                                             mech.move_angle_rad)
+        # J2 is fixed. Add EXTERNAL output joint kinetic friction once.
+        output_tau = (inertia*alpha
+                      + kinetic_friction_nm(omega, mech.j1_coulomb_nm,
+                                           mech.j1_viscous_nms_per_rad))
+        tm, mode = motor_torque_from_joint_nm(
+            output_tau, omega, alpha, ratio, eta_f, eta_r, input_j)
+        if mode == "backdriving":
+            regen_samples += 1
+        speed_rpm = abs(ratio*omega)*60/(2*pi)
+        max_rpm = max(max_rpm, speed_rpm)
+        continuous, peak = motor_torque_capacity_nm(speed_rpm, drive)
+        if speed_rpm > drive.motor_max_rpm + 1e-9:
+            speed_ok = False
+        if peak == 0.0:
+            peak_ok = False
+        else:
+            utilization = abs(tm)/peak
+            peak_util = max(peak_util, utilization)
+            if utilization > 1.0 + 1e-9:
+                peak_ok = False
+        max_abs = max(max_abs, abs(tm))
+        sum_sq += tm*tm
+    # Zero torque during dwell is a consciously simplified assumption for the
+    # vertical-axis yaw joint; holding/friction/static disturbance not modeled.
+    rms = sqrt(sum_sq/samples*mech.move_time_s/(mech.move_time_s+drive.dwell_s))
+    min_cont, _ = motor_torque_capacity_nm(max_rpm, drive)
+    rms_ok = (min_cont > 0 and rms <= min_cont + 1e-10)
+    return {
+        "ratio": ratio, "stages": stages, "eta_forward": eta_f,
+        "eta_reverse": eta_r, "peak_nm": max_abs, "rms_nm": rms,
+        "max_rpm": max_rpm, "peak_util": peak_util,
+        "speed_ok": speed_ok, "peak_ok": peak_ok,
+        "rms_ok": rms_ok, "regen_fraction": regen_samples/samples,
+        "continuous_capacity_at_peak_speed_nm": min_cont,
+    }
+
+
+def print_drive_study(
+    case: str, geo: Geometry, mech: Mechanics, drive: DriveAssumptions,
+) -> None:
+    print("\nStep 3c: NONIDEAL educational drive screening (J1 alone, J2 locked)")
+    print("  All motor and gearbox values below are illustrative, NOT a catalogued pair.")
+    print(f"  Motor continuous={drive.motor_continuous_nm:.3f} Nm, transient peak="
+          f"{drive.motor_peak_nm:.3f} Nm up to {drive.motor_base_rpm:.0f} rpm;")
+    print(f"  assumed constant-power decline to {drive.motor_max_rpm:.0f} rpm max.")
+    print(f"  Per-stage eta forward={drive.stage_forward_eta:.3f}, reverse="
+          f"{drive.stage_reverse_eta:.3f}; ratio/stage<={drive.stage_max_ratio:g}.")
+    print(f"  Added gear input inertia/stage={drive.gear_input_inertia_per_stage_kgm2:.2e} kgm2"
+          f"; dwell={drive.dwell_s:.2f} s (zero holding torque assumed).")
+    print("  N   stage  etaF etaR   maxrpm   peakNm   RMSNm  speed  peak  RMS  backdrive")
+    jload = mass_properties(case, 0.0, geo).j1_kgm2
+    n_star = sqrt(jload/mech.motor_rotor_inertia_kgm2)
+    ratios = (5., 10., 20., 30., 50., 75., 100., 150., 200., n_star)
+    for n in ratios:
+        d = drive_ratio_screen(case, geo, mech, drive, n)
+        ok = lambda k: "OK" if d[k] else "FAIL"
+        print(f"  {n:5.1f} {d['stages']:5d}  {d['eta_forward']:.3f} "
+              f"{d['eta_reverse']:.3f} {d['max_rpm']:8.0f} "
+              f"{d['peak_nm']:8.4f} {d['rms_nm']:7.4f} "
+              f" {ok('speed_ok'):>4} {ok('peak_ok'):>4} {ok('rms_ok'):>4} "
+              f"{d['regen_fraction']:.2f}")
+    print("  Peak checks use hypothetical speed-dependent MOTOR capacity at EACH instant.")
+    print("  RMS check is conservative: RMS torque < lowest motor continuous capacity")
+    print("  over move speed range. It is not a thermal certification or full cycle.")
+    print("  Gear backdriving assumes a reversible transmission. Some reducers")
+    print("  exhibit very different reverse characteristics or cannot backdrive.")
+    print("  J1+J2 simultaneous motion, real torque-speed curves, actual gear inertia,")
+    print("  high/low-speed efficiency, preloads, static friction and shocks need validation.")
+
+
 def kinetic_friction_nm(
     omega_rad_s: float, coulomb_nm: float, viscous_nms_per_rad: float
 ) -> float:
@@ -394,6 +563,21 @@ def self_test() -> None:
     right = ideal_inertia_ratio_screen(jl, jm, 2*pi, 30, nstar*1.1)[2]
     assert opt < left and opt < right
     close(ideal_inertia_ratio_screen(jl, jm, 2*pi, 30, nstar)[3], 1.0, 1e-9)
+    # A reversible gear loses power in BOTH directions, but torque mapping differs.
+    close(motor_torque_from_joint_nm(1, 1, 0, 10, .9, .9, 0)[0], 1/9)
+    close(motor_torque_from_joint_nm(-1, 1, 0, 10, .9, .9, 0)[0], -.09)
+    close(motor_torque_from_joint_nm(1, -1, 0, 10, .9, .9, 0)[0], .09)
+    # At equal speed, more stages should have lower assumed efficiency.
+    hypothetical = DriveAssumptions()
+    assert gearbox_stage_screen(100, hypothetical)[0] == 2
+    assert gearbox_stage_screen(10, hypothetical)[0] == 1
+    close(motor_torque_capacity_nm(3000, hypothetical)[0], .16)
+    close(motor_torque_capacity_nm(5000, hypothetical)[0], .096)
+    assert motor_torque_capacity_nm(5500, hypothetical) == (0.0, 0.0)
+    d_ok = drive_ratio_screen("heavy", geo, Mechanics(), hypothetical, 10, 160)
+    d_bad = drive_ratio_screen("heavy", geo, Mechanics(), hypothetical, 317, 160)
+    assert d_ok["speed_ok"] and not d_bad["speed_ok"]
+    assert d_ok["peak_nm"] > 0 and d_ok["rms_nm"] > 0
     # Turning the example friction on must alter the trajectory torques.
     demo = Mechanics(j1_coulomb_nm=.08, j1_viscous_nms_per_rad=.015)
     ideal = coupled_motion("heavy", geo, demo, include_friction=False)
@@ -412,6 +596,20 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--torsion-length-mm", type=float, default=75.0)
     parser.add_argument("--move-time-s", type=float, default=1.0)
     parser.add_argument("--ratio", type=float, default=10.0)
+    parser.add_argument("--drive-study", action="store_true",
+                        help="hypothetical reversible gearbox + motor speed-torque screening")
+    parser.add_argument("--motor-cont-nm", type=float, default=0.16,
+                        help="hypothetical motor continuous torque to base speed [Nm]")
+    parser.add_argument("--motor-peak-nm", type=float, default=0.48,
+                        help="hypothetical motor transient peak torque to base speed [Nm]")
+    parser.add_argument("--motor-base-rpm", type=float, default=3000.0,
+                        help="hypothetical motor constant-torque upper speed [rpm]")
+    parser.add_argument("--stage-forward-eff", type=float, default=0.97)
+    parser.add_argument("--stage-reverse-eff", type=float, default=0.95)
+    parser.add_argument("--gear-inertia-per-stage", type=float, default=0.0,
+                        help="hypothetical equivalent input inertia per gear stage [kg*m^2]")
+    parser.add_argument("--dwell-s", type=float, default=0.0,
+                        help="zero-torque pause appended to J1 move for RMS illustration [s]")
     parser.add_argument("--ratio-study", action="store_true",
                         help="print educational single-axis inertia-optimum gear ratio comparison")
     parser.add_argument("--motor-max-rpm", type=float, default=None,
@@ -431,6 +629,16 @@ def parse_args() -> argparse.Namespace:
     for flag in ("shaft_mm", "bearing_gap_mm", "move_time_s", "ratio", "torsion_length_mm"):
         if getattr(args, flag) <= 0:
             parser.error(f"--{flag.replace('_', '-')} must be > 0")
+    if args.motor_cont_nm <= 0 or args.motor_peak_nm < args.motor_cont_nm:
+        parser.error("require --motor-peak-nm >= --motor-cont-nm > 0")
+    if args.motor_base_rpm <= 0:
+        parser.error("--motor-base-rpm must be > 0")
+    if args.motor_max_rpm is not None and args.motor_max_rpm < args.motor_base_rpm:
+        parser.error("--motor-max-rpm must be >= --motor-base-rpm")
+    if not 0 < args.stage_forward_eff <= 1 or not 0 < args.stage_reverse_eff <= 1:
+        parser.error("gear stage efficiencies must be in (0,1]")
+    if args.gear_inertia_per_stage < 0 or args.dwell_s < 0:
+        parser.error("gear inertia and dwell time must be nonnegative")
     if args.motor_max_rpm is not None and args.motor_max_rpm <= 0:
         parser.error("--motor-max-rpm must be > 0")
     if args.rotor_inertia_kgm2 <= 0:
@@ -461,10 +669,25 @@ def main() -> None:
                      j2_viscous_nms_per_rad=args.j2_viscous)
     print("SCARA-01 | PARAMETRIC SIZING STUDY | UNVALIDATED HYPOTHESES")
     print("Assumptions: J2=0 extended for COM/shaft; simultaneous ideal J1/J2 trial for dynamics.")
+    # This optional study is a distinct 1-axis educational thought experiment.
+    drive = None
+    if args.drive_study:
+        drive = DriveAssumptions(
+            motor_continuous_nm=args.motor_cont_nm,
+            motor_peak_nm=args.motor_peak_nm,
+            motor_base_rpm=args.motor_base_rpm,
+            motor_max_rpm=5000.0 if args.motor_max_rpm is None else args.motor_max_rpm,
+            stage_forward_eta=args.stage_forward_eff,
+            stage_reverse_eta=args.stage_reverse_eff,
+            gear_input_inertia_per_stage_kgm2=args.gear_inertia_per_stage,
+            dwell_s=args.dwell_s,
+        )
     for case in (("base", "heavy") if args.case == "both" else (args.case,)):
         print_case(case, geo, mech)
         if args.ratio_study:
             print_ratio_study(case, geo, mech, args.motor_max_rpm)
+        if drive is not None:
+            print_drive_study(case, geo, mech, drive)
     print("\nNEXT LEARNING CHECK: Change one assumption, predict which result changes and why.")
     print("Not included: real bearing preload/life, housing and link flexibility, fatigue, shock, actual CAD BOM.")
 
