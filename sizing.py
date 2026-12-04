@@ -10,6 +10,7 @@ LEARNING MAP
   2. Inertia:   J = sum(m*r**2) (plus distributed-link inertia).
   3. Dynamics:  tau = M(q)*q_ddot + velocity-coupling terms.
   3a. Kinetic friction (output-side): Coulomb sign(omega) + viscous b*omega.
+  3b. Ideal ratio optimum for a single joint: N*=sqrt(J_load/J_motor).
   4. Bearings:  reaction due to an overturning couple ~ moment / spacing.
   5. Shaft:     stress scales as 1/d**3; bending/twist as 1/d**4.
 
@@ -178,6 +179,62 @@ def joint_torques(
 
 
 
+
+def ideal_inertia_ratio_screen(jload_kgm2: float, rotor_kgm2: float,
+                               alpha_out_rads2: float, n_out_rpm: float,
+                               ratio: float) -> tuple[float, float, float, float]:
+    """Ideal positive-acceleration *single-axis* motor torque components.
+
+    Load term Jload*alpha_out/N; rotor term Jrotor*N*alpha_out.
+    No gearbox losses or inertia, no 2R coupling, no friction, no payload contact.
+    Return load Nm, rotor Nm, total Nm, reflected inertia ratio Jload/(N*N*Jrotor).
+    """
+    if min(jload_kgm2, rotor_kgm2, alpha_out_rads2, n_out_rpm, ratio) <= 0:
+        raise ValueError("Ideal ratio inputs must be strictly positive.")
+    load_nm = jload_kgm2 * alpha_out_rads2 / ratio
+    rotor_nm = rotor_kgm2 * ratio * alpha_out_rads2
+    return load_nm, rotor_nm, load_nm + rotor_nm, jload_kgm2/(ratio**2*rotor_kgm2)
+
+
+def print_ratio_study(case: str, geo: Geometry, mech: Mechanics,
+                      motor_max_rpm: float | None = None) -> None:
+    """Educational constrained/unconstrained ratio screening for J1 alone.
+
+    This has a different scope from the earlier coupled J1/J2 90-deg simulation:
+    J2 remains fixed at q2=0, so Jload remains constant during J1 motion.
+    """
+    jload = mass_properties(case, 0.0, geo).j1_kgm2
+    jm = mech.motor_rotor_inertia_kgm2
+    n_star = sqrt(jload/jm)
+    alpha = 4*mech.move_angle_rad/mech.move_time_s**2
+    n_out = (2*mech.move_angle_rad/mech.move_time_s)*60/(2*pi)
+    ratios = (10.0, 20.0, 50.0, 100.0, n_star)
+    print("\nStep 3b: IDEAL single-axis inertia-match ratio study (J2 locked, eta=1)")
+    print("  The total-motor-acceleration-torque minimum occurs where Jload/N^2 = Jrotor.")
+    print(f"  Jload={jload:.7f} kg m^2, Jrotor={jm:.2e} kg m^2, "
+          f"N*=sqrt(Jload/Jrotor)={n_star:.1f}:1")
+    if motor_max_rpm is not None:
+        cap = motor_max_rpm / n_out
+        print(f"  Motor peak speed limit {motor_max_rpm:.0f} rpm -> max N={cap:.1f}:1 "
+              f"at this trajectory's peak {n_out:.1f} output rpm")
+        if cap < 1:
+            print("  WARNING: even N=1 exceeds this motor-speed limit.")
+        else:
+            print(f"  Ideal model's speed-feasible torque-minimizing candidate: "
+                  f"N={min(n_star, cap):.1f}:1 (NOT a real gear selection)")
+    else:
+        print("  No speed limit provided. Use --motor-max-rpm for a hypothetical cap.")
+    print("  N       motor rpm   Tload Nm   Trotor Nm  Ttotal Nm  Jload_ref/Jrotor  speed")
+    for N in ratios:
+        l, r, total, mismatch = ideal_inertia_ratio_screen(jload, jm, alpha, n_out, N)
+        maxrpm = N*n_out
+        status = "OK" if motor_max_rpm is None or maxrpm <= motor_max_rpm + 1e-8 else "OVER"
+        print(f"  {N:6.1f}   {maxrpm:8.0f}   {l:8.5f}   {r:9.5f}   "
+              f"{total:9.5f}       {mismatch:8.1f}:1    {status}")
+    print("  NOT modeled: gearbox stages/inertia/efficiency/backlash, thermal limits,")
+    print("  real speed-torque envelope, J1/J2 cross-coupling and emergency stops.")
+
+
 def kinetic_friction_nm(
     omega_rad_s: float, coulomb_nm: float, viscous_nms_per_rad: float
 ) -> float:
@@ -328,6 +385,15 @@ def self_test() -> None:
     close(kinetic_friction_nm(3.0, .08, .015), .125)
     close(kinetic_friction_nm(-3.0, .08, .015), -.125)
     close(kinetic_friction_nm(0.0, .08, .015), 0.0)
+    # Ideal ratio optimum: equal reflected-load and rotor inertia, and a local minimum.
+    jm, jl = 2e-6, heavy.j1_kgm2
+    nstar = sqrt(jl/jm)
+    close(nstar, 317.051494, 1e-4)
+    left = ideal_inertia_ratio_screen(jl, jm, 2*pi, 30, nstar/1.1)[2]
+    opt = ideal_inertia_ratio_screen(jl, jm, 2*pi, 30, nstar)[2]
+    right = ideal_inertia_ratio_screen(jl, jm, 2*pi, 30, nstar*1.1)[2]
+    assert opt < left and opt < right
+    close(ideal_inertia_ratio_screen(jl, jm, 2*pi, 30, nstar)[3], 1.0, 1e-9)
     # Turning the example friction on must alter the trajectory torques.
     demo = Mechanics(j1_coulomb_nm=.08, j1_viscous_nms_per_rad=.015)
     ideal = coupled_motion("heavy", geo, demo, include_friction=False)
@@ -346,6 +412,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--torsion-length-mm", type=float, default=75.0)
     parser.add_argument("--move-time-s", type=float, default=1.0)
     parser.add_argument("--ratio", type=float, default=10.0)
+    parser.add_argument("--ratio-study", action="store_true",
+                        help="print educational single-axis inertia-optimum gear ratio comparison")
+    parser.add_argument("--motor-max-rpm", type=float, default=None,
+                        help="hypothetical maximum motor speed for ratio study [rpm]")
+    parser.add_argument("--rotor-inertia-kgm2", type=float, default=2e-6,
+                        help="assumed J1 motor rotor inertia [kg*m^2], NOT measured")
     parser.add_argument("--j1-coulomb", type=float, default=0.0,
                         help="hypothetical output Coulomb friction J1 [Nm]")
     parser.add_argument("--j2-coulomb", type=float, default=0.0,
@@ -359,6 +431,10 @@ def parse_args() -> argparse.Namespace:
     for flag in ("shaft_mm", "bearing_gap_mm", "move_time_s", "ratio", "torsion_length_mm"):
         if getattr(args, flag) <= 0:
             parser.error(f"--{flag.replace('_', '-')} must be > 0")
+    if args.motor_max_rpm is not None and args.motor_max_rpm <= 0:
+        parser.error("--motor-max-rpm must be > 0")
+    if args.rotor_inertia_kgm2 <= 0:
+        parser.error("--rotor-inertia-kgm2 must be > 0")
     if args.overhang_mm < 0:
         parser.error("--overhang-mm must be >= 0")
     for flag in ("j1_coulomb", "j2_coulomb", "j1_viscous", "j2_viscous"):
@@ -378,6 +454,7 @@ def main() -> None:
                      flange_overhang_m=args.overhang_mm/1000,
                      shaft_torsion_length_m=args.torsion_length_mm/1000,
                      move_time_s=args.move_time_s, gear_ratio=args.ratio,
+                     motor_rotor_inertia_kgm2=args.rotor_inertia_kgm2,
                      j1_coulomb_nm=args.j1_coulomb,
                      j2_coulomb_nm=args.j2_coulomb,
                      j1_viscous_nms_per_rad=args.j1_viscous,
@@ -386,6 +463,8 @@ def main() -> None:
     print("Assumptions: J2=0 extended for COM/shaft; simultaneous ideal J1/J2 trial for dynamics.")
     for case in (("base", "heavy") if args.case == "both" else (args.case,)):
         print_case(case, geo, mech)
+        if args.ratio_study:
+            print_ratio_study(case, geo, mech, args.motor_max_rpm)
     print("\nNEXT LEARNING CHECK: Change one assumption, predict which result changes and why.")
     print("Not included: real bearing preload/life, housing and link flexibility, fatigue, shock, actual CAD BOM.")
 
