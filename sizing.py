@@ -386,7 +386,8 @@ def print_drive_study(
     print("  N   stage  etaF etaR   maxrpm   peakNm   RMSNm  speed  peak  RMS  backdrive")
     jload = mass_properties(case, 0.0, geo).j1_kgm2
     n_star = sqrt(jload/mech.motor_rotor_inertia_kgm2)
-    ratios = (5., 10., 20., 30., 50., 75., 100., 150., 200., n_star)
+    ratios = tuple(sorted(set((5., 10., 20., 30., 50., 75., 100., 150., 200.,
+                               n_star, mech.gear_ratio))))
     for n in ratios:
         d = drive_ratio_screen(case, geo, mech, drive, n)
         ok = lambda k: "OK" if d[k] else "FAIL"
@@ -578,6 +579,12 @@ def self_test() -> None:
     d_bad = drive_ratio_screen("heavy", geo, Mechanics(), hypothetical, 317, 160)
     assert d_ok["speed_ok"] and not d_bad["speed_ok"]
     assert d_ok["peak_nm"] > 0 and d_ok["rms_nm"] > 0
+    assert d_ok["peak_ok"] and d_ok["rms_ok"]
+    # Energy balance: motoring input power exceeds output, regeneration smaller.
+    fwd_nm, _ = motor_torque_from_joint_nm(1, 2, 0, 10, .9, .8, 0)
+    rev_nm, _ = motor_torque_from_joint_nm(-1, 2, 0, 10, .9, .8, 0)
+    close(fwd_nm*(10*2), 1*2/.9)
+    close(rev_nm*(10*2), (-1*2)*.8)
     # Turning the example friction on must alter the trajectory torques.
     demo = Mechanics(j1_coulomb_nm=.08, j1_viscous_nms_per_rad=.015)
     ideal = coupled_motion("heavy", geo, demo, include_friction=False)
@@ -613,7 +620,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--ratio-study", action="store_true",
                         help="print educational single-axis inertia-optimum gear ratio comparison")
     parser.add_argument("--motor-max-rpm", type=float, default=None,
-                        help="hypothetical maximum motor speed for ratio study [rpm]")
+                        help="hypothetical maximum motor speed for ratio / drive study [rpm]")
     parser.add_argument("--rotor-inertia-kgm2", type=float, default=2e-6,
                         help="assumed J1 motor rotor inertia [kg*m^2], NOT measured")
     parser.add_argument("--j1-coulomb", type=float, default=0.0,
@@ -633,10 +640,12 @@ def parse_args() -> argparse.Namespace:
         parser.error("require --motor-peak-nm >= --motor-cont-nm > 0")
     if args.motor_base_rpm <= 0:
         parser.error("--motor-base-rpm must be > 0")
-    if args.motor_max_rpm is not None and args.motor_max_rpm < args.motor_base_rpm:
+    if args.drive_study and args.motor_max_rpm is not None and args.motor_max_rpm < args.motor_base_rpm:
         parser.error("--motor-max-rpm must be >= --motor-base-rpm")
     if not 0 < args.stage_forward_eff <= 1 or not 0 < args.stage_reverse_eff <= 1:
         parser.error("gear stage efficiencies must be in (0,1]")
+    if args.drive_study and args.ratio < 1:
+        parser.error("--ratio must be >= 1 in the gearbox drive study")
     if args.gear_inertia_per_stage < 0 or args.dwell_s < 0:
         parser.error("gear inertia and dwell time must be nonnegative")
     if args.motor_max_rpm is not None and args.motor_max_rpm <= 0:
@@ -676,7 +685,7 @@ def main() -> None:
             motor_continuous_nm=args.motor_cont_nm,
             motor_peak_nm=args.motor_peak_nm,
             motor_base_rpm=args.motor_base_rpm,
-            motor_max_rpm=5000.0 if args.motor_max_rpm is None else args.motor_max_rpm,
+            motor_max_rpm=max(5000.0, args.motor_base_rpm) if args.motor_max_rpm is None else args.motor_max_rpm,
             stage_forward_eta=args.stage_forward_eff,
             stage_reverse_eta=args.stage_reverse_eff,
             gear_input_inertia_per_stage_kgm2=args.gear_inertia_per_stage,
