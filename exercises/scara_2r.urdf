@@ -1,0 +1,55 @@
+<?xml version="1.0"?>
+<!-- SCARA-01 introductory planar 2R visualization.
+     SI units. Link lengths are provisional. Continuous joints are kinematic
+     teaching placeholders; real mechanical limits remain unknown.
+     Visual geometry only; no hardware control, collision or inertial model. -->
+<robot name="scara_01_planar">
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 -0.025" rpy="0 0 0"/>
+      <geometry><cylinder radius="0.04" length="0.05"/></geometry>
+      <material name="base_gray"><color rgba="0.45 0.48 0.52 1"/></material>
+    </visual>
+  </link>
+
+  <link name="link1">
+    <visual>
+      <!-- Link frame is at J1. The visual box is centered along its length. -->
+      <origin xyz="0.065 0 0" rpy="0 0 0"/>
+      <geometry><box size="0.130 0.025 0.020"/></geometry>
+      <material name="blue"><color rgba="0.15 0.42 0.80 1"/></material>
+    </visual>
+  </link>
+  <joint name="j1" type="continuous">
+    <parent link="base_link"/>
+    <child link="link1"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+
+  <link name="link2">
+    <visual>
+      <origin xyz="0.055 0 0" rpy="0 0 0"/>
+      <geometry><box size="0.110 0.022 0.020"/></geometry>
+      <material name="orange"><color rgba="0.95 0.48 0.12 1"/></material>
+    </visual>
+  </link>
+  <joint name="j2" type="continuous">
+    <parent link="link1"/>
+    <child link="link2"/>
+    <origin xyz="0.130 0 0" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+
+  <link name="tool0">
+    <visual>
+      <geometry><sphere radius="0.009"/></geometry>
+      <material name="green"><color rgba="0.15 0.70 0.35 1"/></material>
+    </visual>
+  </link>
+  <joint name="tool_fixed" type="fixed">
+    <parent link="link2"/>
+    <child link="tool0"/>
+    <origin xyz="0.110 0 0" rpy="0 0 0"/>
+  </joint>
+</robot>
