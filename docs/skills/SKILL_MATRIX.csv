@@ -5,17 +5,17 @@ Math,M03,Forward kinematics,M02,Y1,L3,L2,fk_4_tests_passed,docs/evidence/2026-11
 Math,M04,Jacobians and singularities,M03,Y1,L3,L1,jacobian_code_one_case_passed,docs/evidence/2026-11-28-scara-jacobian-ik-checkpoint.md,2026-12-20
 Math,M05,Inverse kinematics,M03;M04,Y1,L3,L1,analytic_two_branch_roundtrip_9_root_tests_user_reported,docs/evidence/2026-11-30-scara-analytic-ik-roundtrip-user-report.md,2026-12-15
 Mechanics,ME01,Mechanisms degrees of freedom and usable workspace,M01,Y1,L3,L0,concept_discussed,docs/evidence/2026-10-26-scara-motion-jacobian-learning.md,
-Mechanics,ME02,Link stiffness backlash and preliminary actuator sizing,ME01;M03,Y1,L2,L0,guided_inertia_calculations,docs/evidence/2026-11-28-scara-gravity-bending-and-inertia.md,2026-12-06
+Mechanics,ME02,Link stiffness backlash and preliminary actuator sizing,ME01;M03,Y1,L2,L0,guided_sizing_self_test_user_reported,NEXT_SESSION.md,2027-01-08
 Sensors,SN01,Encoder homing travel limits and position feedback,ME01;C01,Y1,L2,L0,concept_discussed,docs/evidence/2026-11-02-scara-feedback-and-fault-learning.md,2026-11-08
 Sensors,SN02,Observable gripper aperture and grasp feedback basics,SN01;ME01,Y1,L2,L0,unassessed,,
 Systems,I05,Low-energy benchtop limits and independent stop fundamentals,ME01;C01,Y1,L2,L0,unassessed,,
 Systems,I06,Timestamped robot telemetry and reproducible episode design,R01;SN01,Y1,L2,L0,unassessed,,
 Control,C01,Actuator limits and feedback,M01,Y1,L2,L0,guided_p_simulation_passed,docs/evidence/2026-11-04-scara-discrete-p-simulation.md,2026-11-08
-Control,C02,Trajectory generation,M03;C01,Y1,L3,L0,concept_discussed,docs/evidence/2026-10-26-scara-motion-jacobian-learning.md,
+Control,C02,Trajectory generation,M03;C01,Y1,L3,L0,guided_three_profile_run_user_reported,NEXT_SESSION.md,2027-01-08
 Control,C03,Robot dynamics,M04;C01,Y2,L3,L0,unassessed,,
 Control,C04,Impedance force control,C03,Y4,L3,L0,unassessed,,
 ROS,R01,ROS2 nodes topics services actions,None,Y1,L3,L0,in_progress,docs/evidence/2026-10-23-ros2-talker-listener.md,
-ROS,R02,tf2 URDF RViz,R01;M02,Y1,L3,L0,unassessed,,
+ROS,R02,tf2 URDF RViz,R01;M02,Y1,L3,L0,visual_2r_model_static_checks_passed_ros_pending,NEXT_SESSION.md,
 ROS,R03,ros2_control and hardware interface,R01;C01,Y1,L2,L0,unassessed,,
 Planning,P01,Configuration space and collision,M03,Y1,L3,L0,concept_discussed,docs/evidence/2026-10-26-scara-motion-jacobian-learning.md,
 Planning,P02,MoveIt2 and path planning,R02;M05;P01,Y1,L3,L0,unassessed,,
