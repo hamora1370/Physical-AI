@@ -12,6 +12,7 @@ LEARNING MAP
   3a. Kinetic friction (output-side): Coulomb sign(omega) + viscous b*omega.
   3b. Ideal ratio optimum for a single joint: N*=sqrt(J_load/J_motor).
   3c. Nonideal drive screen: gear power flow, motor torque-speed limits.
+  3d. Motion profiles: triangular, trapezoidal, minimum-jerk quintic S-curve.
   4. Bearings:  reaction due to an overturning couple ~ moment / spacing.
   5. Shaft:     stress scales as 1/d**3; bending/twist as 1/d**4.
 
@@ -159,6 +160,124 @@ def triangular_profile(t_s: float, duration_s: float, angle_rad: float) -> tuple
     dt = t_s-half
     vpeak = a*half
     return angle_rad/2 + vpeak*dt - .5*a*dt**2, vpeak-a*dt, -a
+
+
+
+def motion_profile(t_s: float, duration_s: float, angle_rad: float,
+                   kind: str = "triangular",
+                   ramp_fraction: float = 0.25) -> tuple[float, float, float, float]:
+    """Return q [rad], velocity [rad/s], acceleration [rad/s²], jerk [rad/s³].
+
+    All three cover the SAME angle in the SAME time, starting/stopping at rest.
+    Triangular acceleration jumps at 0, T/2, T; trapezoid at 0, ramp edges,
+    T. Their jerk is a distribution of impulses at those transitions, not a
+    finite continuous-time number. In these cases return 0 only for the jerk
+    INSIDE the constant-acceleration segments; do NOT interpret this as
+    jerk-free motion.
+    S-curve is the standard quintic minimum-integral-squared-jerk trajectory:
+      q/theta = 10u³ - 15u⁴ + 6u⁵.
+    Velocity and acceleration start/end at zero, jerk is finite ON the
+    segment; jerk generally jumps at the rest-to-motion boundaries.
+    No independent velocity/acceleration/jerk caps are imposed here.
+    """
+    if duration_s <= 0 or angle_rad <= 0:
+        raise ValueError("duration and positive travel angle required")
+    if t_s < 0 or t_s > duration_s:
+        raise ValueError("time must be between 0 and duration")
+    T, A = duration_s, angle_rad
+    if kind == "triangular":
+        q, w, a = triangular_profile(t_s, T, A)
+        return q, w, a, 0.0  # segment-interior jerk only; discontinuities exist
+    if kind == "trapezoidal":
+        if not 0 < ramp_fraction <= .5:
+            raise ValueError("trapezoid ramp fraction must be in (0,0.5]")
+        tr = ramp_fraction*T
+        a = A/(tr*(T-tr))
+        peak_w = a*tr
+        if t_s <= tr:
+            return .5*a*t_s**2, a*t_s, a, 0.0
+        if t_s <= T-tr:
+            return .5*a*tr**2 + peak_w*(t_s-tr), peak_w, 0.0, 0.0
+        remaining = T-t_s
+        return A-.5*a*remaining**2, a*remaining, -a, 0.0
+    if kind == "s-curve":
+        u = t_s/T
+        q = A*(10*u**3-15*u**4+6*u**5)
+        w = (A/T)*(30*u**2-60*u**3+30*u**4)
+        a = (A/T**2)*(60*u-180*u**2+120*u**3)
+        j = (A/T**3)*(60-360*u+360*u**2)
+        return q, w, a, j
+    raise ValueError(f"Unknown motion profile: {kind}")
+
+
+def motion_profile_stats(
+    case: str, geo: Geometry, mech: Mechanics, kind: str,
+    ramp_fraction: float = .25, samples: int = 4000,
+) -> dict[str, float]:
+    """J1-only at fixed q2=0: exact same movement duration and angle.
+
+    Peak/RMS are for ideal LOAD inertia torque only (no motor rotor/gear,
+    friction, gear efficiency or simultaneous J2 motion). Jerk peaks for
+    triangular/trapezoidal are deliberately NOT finite.
+    """
+    if samples <= 0:
+        raise ValueError("samples must be > 0")
+    Jload = mass_properties(case, 0, geo).j1_kgm2
+    T = mech.move_time_s
+    vpeak = apeak = jpeak = sumsq = 0.0
+    # midpoint samples avoid most discontinuity endpoints; profile equations
+    # provide exact extrema for the selected common shapes below.
+    for i in range(samples):
+        t = T*(i+.5)/samples
+        _, v, a, j = motion_profile(t, T, mech.move_angle_rad, kind, ramp_fraction)
+        vpeak = max(vpeak, abs(v))
+        apeak = max(apeak, abs(a))
+        jpeak = max(jpeak, abs(j))
+        sumsq += (Jload*a)**2
+    A=mech.move_angle_rad
+    if kind == "triangular":
+        vpeak = 2*A/T
+        apeak = 4*A/T**2
+        jpeak = float("inf")
+    elif kind == "trapezoidal":
+        f = ramp_fraction
+        vpeak = A/(T*(1-f))
+        apeak = A/(f*(1-f)*T**2)
+        jpeak = float("inf")
+    elif kind == "s-curve":
+        vpeak = 1.875*A/T
+        apeak = (10*sqrt(3)/3)*A/T**2
+        jpeak = 60*A/T**3  # maximum |jerk| occurs at endpoints within segment
+    return {
+        "max_rpm": vpeak*60/(2*pi),
+        "max_accel_rads2": apeak,
+        "max_jerk_rads3": jpeak,
+        "peak_load_torque_nm": Jload*apeak,
+        "rms_load_torque_nm": sqrt(sumsq/samples),
+        "average_rpm": (A/T)*60/(2*pi),
+    }
+
+
+def print_motion_profiles(case: str, geo: Geometry, mech: Mechanics,
+                          ramp_fraction: float) -> None:
+    print("\nStep 3d: Compare motion profiles at identical angle and duration")
+    print("  Ideal J1-alone inertia loading, J2 locked, no friction or gear losses.")
+    print("  A trapezoid's ramp_fraction applies to EACH accel/decel portion.")
+    print("  S-curve = quintic minimum-jerk trajectory, NOT an arbitrary segmented S-ramp.")
+    print("  profile         avg_rpm  peak_rpm  max_alpha  max_jerk   peakNm   RMSNm")
+    for kind in ("triangular", "trapezoidal", "s-curve"):
+        st = motion_profile_stats(case, geo, mech, kind, ramp_fraction)
+        jerk = ("impulses" if st["max_jerk_rads3"] == float("inf")
+                else f"{st['max_jerk_rads3']:.2f}")
+        print(f"  {kind:13} {st['average_rpm']:8.2f} {st['max_rpm']:9.2f} "
+              f"{st['max_accel_rads2']:10.3f} {jerk:>10} "
+              f"{st['peak_load_torque_nm']:8.4f} {st['rms_load_torque_nm']:7.4f}")
+    print("  Jerk [rad/s^3]: triangular/trapezoidal have abrupt acceleration")
+    print("  transitions (theoretical impulses); quintic has finite in-segment")
+    print("  jerk, but jerk may jump at the start/end boundaries.")
+    print("  Changing profiles changes peak speed, acceleration and RMS torque.")
+    print("  Do not treat smoothness as proof of lowest motor peak torque or")
+    print("  use these single-axis values as a qualified motor/gearbox selection.")
 
 
 def joint_torques(
@@ -585,6 +704,25 @@ def self_test() -> None:
     rev_nm, _ = motor_torque_from_joint_nm(-1, 2, 0, 10, .9, .8, 0)
     close(fwd_nm*(10*2), 1*2/.9)
     close(rev_nm*(10*2), (-1*2)*.8)
+    # Profiles must share displacement/time and endpoint velocities.
+    for profile in ("triangular", "trapezoidal", "s-curve"):
+        q0, w0, _, _ = motion_profile(0, 1, pi/2, profile)
+        qT, wT, _, _ = motion_profile(1, 1, pi/2, profile)
+        close(q0, 0)
+        close(qT, pi/2)
+        close(w0, 0)
+        close(wT, 0)
+    tri = motion_profile_stats("heavy", geo, Mechanics(), "triangular")
+    trap = motion_profile_stats("heavy", geo, Mechanics(), "trapezoidal")
+    smooth = motion_profile_stats("heavy", geo, Mechanics(), "s-curve")
+    close(tri["average_rpm"], 15)
+    close(tri["max_rpm"], 30)
+    close(trap["max_rpm"], 20)
+    close(smooth["max_rpm"], 28.125)
+    close(tri["max_accel_rads2"], 2*pi)
+    close(trap["max_accel_rads2"], 8*pi/3)
+    close(smooth["max_jerk_rads3"], 30*pi)
+    assert trap["rms_load_torque_nm"] < tri["rms_load_torque_nm"]
     # Turning the example friction on must alter the trajectory torques.
     demo = Mechanics(j1_coulomb_nm=.08, j1_viscous_nms_per_rad=.015)
     ideal = coupled_motion("heavy", geo, demo, include_friction=False)
@@ -617,6 +755,10 @@ def parse_args() -> argparse.Namespace:
                         help="hypothetical equivalent input inertia per gear stage [kg*m^2]")
     parser.add_argument("--dwell-s", type=float, default=0.0,
                         help="zero-torque pause appended to J1 move for RMS illustration [s]")
+    parser.add_argument("--profile-study", action="store_true",
+                        help="compare triangular, trapezoidal and quintic S-curve J1 motion")
+    parser.add_argument("--ramp-fraction", type=float, default=.25,
+                        help="trapezoid acceleration fraction per end of move, (0, 0.5]")
     parser.add_argument("--ratio-study", action="store_true",
                         help="print educational single-axis inertia-optimum gear ratio comparison")
     parser.add_argument("--motor-max-rpm", type=float, default=None,
@@ -646,6 +788,8 @@ def parse_args() -> argparse.Namespace:
         parser.error("gear stage efficiencies must be in (0,1]")
     if args.drive_study and args.ratio < 1:
         parser.error("--ratio must be >= 1 in the gearbox drive study")
+    if not 0 < args.ramp_fraction <= .5:
+        parser.error("--ramp-fraction must be in (0,0.5]")
     if args.gear_inertia_per_stage < 0 or args.dwell_s < 0:
         parser.error("gear inertia and dwell time must be nonnegative")
     if args.motor_max_rpm is not None and args.motor_max_rpm <= 0:
@@ -697,6 +841,8 @@ def main() -> None:
             print_ratio_study(case, geo, mech, args.motor_max_rpm)
         if drive is not None:
             print_drive_study(case, geo, mech, drive)
+        if args.profile_study:
+            print_motion_profiles(case, geo, mech, args.ramp_fraction)
     print("\nNEXT LEARNING CHECK: Change one assumption, predict which result changes and why.")
     print("Not included: real bearing preload/life, housing and link flexibility, fatigue, shock, actual CAD BOM.")
 
